@@ -1,0 +1,63 @@
+name: Validate TeloXplorer SDK fix
+on:
+  push:
+    branches: [codex/validate-telox-sdk]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telox-sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} Python 3.11–3.13
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            platform: linux-64
+          - runner: macos-15-intel
+            platform: osx-64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      CI: "true"
+      TTY_COMPATIBLE: "1"
+      TTY_INTERACTIVE: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free Linux build space
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - uses: ./.github/actions/setup-bioconda-utils
+      - name: Build and test all Python variants
+        shell: bash
+        run: |
+          set -eo pipefail
+          source scripts/activate-bioconda-utils.sh
+          args=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            test "$MACOSX_SDK_VERSION" = 11.3
+            run_conda_forge_build_setup
+          else
+            args=(--docker --mulled-build-and-test)
+          fi
+          bioconda-utils build recipes config.yml --packages teloxplorer --force "${args[@]}" 2>&1 | tee telox-build.log
+      - name: Verify package versions and SDK
+        env:
+          TEST_SUBDIR: ${{ matrix.platform }}
+        run: |
+          source scripts/activate-bioconda-utils.sh
+          python scripts/verify-telox-sdk-packages.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: telox-sdk-${{ matrix.platform }}
+          path: |
+            telox-build.log
+            telox-validation/
+          retention-days: 14
